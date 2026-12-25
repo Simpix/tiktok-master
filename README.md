@@ -9,11 +9,12 @@ Designed for preparing edits and anime clips for TikTok with clean encoding, acc
 ## Возможности / Features
 
 - **Native Rust Desktop App (`TikTokMaster.exe`)** — ~1.5 MB standalone binary with embedded minimalist warm-monochrome UI, smooth GPU animations, native drag-and-drop from Explorer, and zero flashing console windows.
-- **4 режима работы:**
-  - **`Авто` (`auto_smart`)** — умное копирование видео без пережатия (`0% потерь`), если исходник уже соответствует эталону `1080p` H.264 `yuv420p` BT.709 + AAC 48 kHz.
-  - **`Эталон x264` (`x264_master`)** — аниме-тюнинг `libx264` High@L4.2 (`aq-mode=3:aq-strength=0.85:deblock=-1,-1:psy-rd=1.0,0.15:bframes=3:ref=4`).
-  - **`NVENC Быстро` (`nvenc_rtx`)** — аппаратный `h264_nvenc` (`preset p7`, `tune hq`, `multipass fullres`, `spatial-aq`, `temporal-aq`, `b_ref_mode middle`) с автоматическим fallback на `libx264`.
-  - **`Без потерь` (`copy_only`)** — строго `-c:v copy` (при необходимости правится только звук и `+faststart`).
+- **3 понятных режима вместо сложных кодеков (v2.1 Autopilot):**
+  - **`Автопилот`** *(по умолчанию)* — ничего настраивать не нужно: программа сама анализирует исходник, выбирает оптимальный путь (копирование без потерь, `libx264 slow` или `NVENC` для длинных роликов), запускает обработку сразу после добавления и понятным языком объясняет, что делает с каждым файлом.
+  - **`Аниме и эдиты`** — максимум чёткости линий (`libx264 slow CRF 14`), Deband для тёмных сцен, мягкий CAS (`0.20`) и 2-проходная нормализация громкости (`-14 LUFS`).
+  - **`Очень быстро`** — аппаратный `h264_nvenc` (`preset p7`, `tune hq`, `multipass fullres`, `spatial-aq`, `temporal-aq`, `b_ref_mode middle`) с автоматическим fallback на `libx264`.
+- **Автозапуск при перетаскивании** — кидаете файл в окно, и обработка стартует сама (переключатель под режимами).
+- **Раздел `Для профи`** — все тонкие параметры (движок `auto_smart` / `x264_master` / `nvenc_rtx` / `copy_only`, CRF, битрейт, пресет, CAS, Deband, Loudnorm) скрыты в раскрывающемся меню с бейджем `Свои` и кнопкой `Вернуть Автопилот`.
 - **Цвет и полировка:**
   - Даунскейл **Lanczos без апскейла** до 1080p.
   - Автоматический тонмаппинг **HDR10/HLG → SDR BT.709** (`zscale` + `tonemap=hable`).
@@ -44,6 +45,7 @@ Designed for preparing edits and anime clips for TikTok with clean encoding, acc
 ### CLI
 ```powershell
 tiktok-master-cli.exe input.mp4
+tiktok-master-cli.exe --profile anime_max input.mov
 tiktok-master-cli.exe --engine x264_master --crf 15 --deband --cas 0.25 --loudnorm input.mov
 tiktok-master-cli.exe --engine nvenc_rtx --max-mbps 20 --out-dir .\out clip1.mp4 clip2.mp4
 tiktok-master-cli.exe --verify-only output.mp4

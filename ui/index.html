@@ -20,7 +20,7 @@
           </svg>
         </span>
         <span class="brand-name">TikTokMaster</span>
-        <span class="version-tag" id="version-tag">v2.0</span>
+        <span class="version-tag" id="version-tag">v2.1</span>
       </div>
 
       <div class="topbar-meta">
@@ -34,7 +34,8 @@
             <circle cx="16" cy="7" r="2" />
             <circle cx="10" cy="17" r="2" />
           </svg>
-          <span>Тонкая настройка</span>
+          <span>Для профи</span>
+          <span class="custom-badge" id="custom-badge" hidden>Свои</span>
         </button>
       </div>
     </header>
@@ -43,7 +44,27 @@
     <section class="drawer-wrap" id="settings-drawer" aria-hidden="true">
       <div class="drawer-inner">
         <div class="drawer-card">
+          <div class="drawer-head">
+            <div class="drawer-head-copy">
+              <strong>Ручные параметры</strong>
+              <span id="drawer-mode-hint">Любое изменение здесь переключит программу в режим «Свои».</span>
+            </div>
+            <button type="button" class="btn-outline btn-sm" id="reset-autopilot-btn">Вернуть Автопилот</button>
+          </div>
+
+          <div class="drawer-divider"></div>
+
           <div class="drawer-grid">
+            <div class="field-group field-span-2">
+              <label for="engine-select">Движок кодирования</label>
+              <select id="engine-select" class="mono-select">
+                <option value="auto_smart">Авто (копировать, если уже эталон)</option>
+                <option value="x264_master">Эталон x264 (максимум детализации на CPU)</option>
+                <option value="nvenc_rtx">NVENC RTX (быстро на видеокарте)</option>
+                <option value="copy_only">Только копия видео (0% потерь)</option>
+              </select>
+            </div>
+
             <div class="field-group">
               <div class="field-head">
                 <label for="crf-slider">Качество (CRF / CQ)</label>
@@ -188,8 +209,8 @@
             </svg>
           </div>
           <div class="drop-copy">
-            <h1>Перетащите видео сюда</h1>
-            <p>MP4, MOV, M4V, MKV, WEBM, AVI. Локально, без потери качества и без ограничений.</p>
+            <h1>Просто перетащите видео сюда</h1>
+            <p>Программа сама всё настроит и подготовит идеальный файл для TikTok.</p>
           </div>
           <div class="drop-cta">
             <button type="button" class="btn-solid" id="pick-files-btn">Выбрать файлы</button>
@@ -200,14 +221,18 @@
 
       <!-- Sliding Segmented Mode Bar -->
       <section class="mode-section">
-        <div class="segmented" id="engine-segmented" role="tablist" aria-label="Режим обработки">
+        <div class="segmented" id="profile-segmented" role="tablist" aria-label="Режим работы">
           <div class="seg-thumb" id="seg-thumb" aria-hidden="true"></div>
-          <button type="button" class="seg-btn active" data-engine="auto_smart" role="tab">Авто</button>
-          <button type="button" class="seg-btn" data-engine="x264_master" role="tab">Эталон x264</button>
-          <button type="button" class="seg-btn" data-engine="nvenc_rtx" role="tab">NVENC Быстро</button>
-          <button type="button" class="seg-btn" data-engine="copy_only" role="tab">Без потерь</button>
+          <button type="button" class="seg-btn active" data-profile="autopilot" role="tab">Автопилот</button>
+          <button type="button" class="seg-btn" data-profile="anime_max" role="tab">Аниме и эдиты</button>
+          <button type="button" class="seg-btn" data-profile="fast_gpu" role="tab">Очень быстро</button>
         </div>
-        <p class="mode-caption" id="mode-caption">Видео не перекодируется, если уже соответствует эталону 1080p H.264 + BT.709.</p>
+        <p class="mode-caption" id="mode-caption">Ничего настраивать не нужно: программа сама поймёт ваш файл и сделает максимум качества для TikTok.</p>
+        <label class="autostart-toggle" for="opt-autostart">
+          <input type="checkbox" id="opt-autostart" checked />
+          <span class="switch-track switch-track-sm"></span>
+          <span>Запускать сразу после добавления</span>
+        </label>
       </section>
 
       <!-- Queue Section -->
@@ -219,7 +244,7 @@
           </div>
           <div class="queue-actions">
             <button type="button" class="btn-ghost" id="clear-btn">Очистить готовые</button>
-            <button type="button" class="btn-solid" id="start-btn" disabled>
+            <button type="button" class="btn-solid" id="start-btn" hidden>
               <span id="start-label">Обработать</span>
             </button>
           </div>

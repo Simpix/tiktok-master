@@ -10,6 +10,7 @@ use tiktok_master::APP_VERSION;
 fn print_usage() {
     println!("TikTokMaster CLI v{APP_VERSION}");
     println!("Использование: tiktok-master-cli [опции] <видео1> [видео2 ...]");
+    println!("  --profile <autopilot|anime_max|fast_gpu|custom>");
     println!("  --engine <auto_smart|x264_master|nvenc_rtx|copy_only>");
     println!("  --preset <medium|slow|slower>");
     println!("  --crf <12..22>");
@@ -40,39 +41,68 @@ fn main() {
 
     while i < args.len() {
         match args[i].as_str() {
+            "--profile" => {
+                i += 1;
+                if let Some(v) = args.get(i) { settings.profile = v.clone(); }
+            }
             "--engine" => {
                 i += 1;
-                if let Some(v) = args.get(i) { settings.engine = v.clone(); }
+                if let Some(v) = args.get(i) {
+                    settings.engine = v.clone();
+                    settings.profile = "custom".into();
+                }
             }
             "--preset" => {
                 i += 1;
-                if let Some(v) = args.get(i) { settings.x264_preset = v.clone(); }
+                if let Some(v) = args.get(i) {
+                    settings.x264_preset = v.clone();
+                    settings.profile = "custom".into();
+                }
             }
             "--crf" => {
                 i += 1;
-                if let Some(v) = args.get(i).and_then(|s| s.parse().ok()) { settings.crf = v; }
+                if let Some(v) = args.get(i).and_then(|s| s.parse().ok()) {
+                    settings.crf = v;
+                    settings.profile = "custom".into();
+                }
             }
             "--max-mbps" => {
                 i += 1;
-                if let Some(v) = args.get(i).and_then(|s| s.parse().ok()) { settings.max_bitrate_mbps = v; }
+                if let Some(v) = args.get(i).and_then(|s| s.parse().ok()) {
+                    settings.max_bitrate_mbps = v;
+                    settings.profile = "custom".into();
+                }
             }
             "--res" => {
                 i += 1;
-                if let Some(v) = args.get(i) { settings.resolution_policy = v.clone(); }
+                if let Some(v) = args.get(i) {
+                    settings.resolution_policy = v.clone();
+                    settings.profile = "custom".into();
+                }
             }
             "--fps" => {
                 i += 1;
-                if let Some(v) = args.get(i) { settings.fps_policy = v.clone(); }
+                if let Some(v) = args.get(i) {
+                    settings.fps_policy = v.clone();
+                    settings.profile = "custom".into();
+                }
             }
-            "--deband" => settings.deband = true,
+            "--deband" => {
+                settings.deband = true;
+                settings.profile = "custom".into();
+            }
             "--cas" => {
                 i += 1;
                 if let Some(v) = args.get(i).and_then(|s| s.parse::<f64>().ok()) {
                     settings.cas_enabled = v > 0.0;
                     settings.cas_strength = v;
+                    settings.profile = "custom".into();
                 }
             }
-            "--loudnorm" => settings.loudnorm = true,
+            "--loudnorm" => {
+                settings.loudnorm = true;
+                settings.profile = "custom".into();
+            }
             "--out-dir" => {
                 i += 1;
                 if let Some(v) = args.get(i) { settings.output_dir = v.clone(); }
@@ -133,6 +163,9 @@ fn main() {
         match res {
             Ok(r) => {
                 println!("\r  [OK] {} ({:.1}s) | {}", r.output_path, r.elapsed_sec, r.encoder.encoder_used);
+                if !r.plan_summary.is_empty() {
+                    println!("       План: {}", r.plan_summary);
+                }
                 for c in r.qa.checks {
                     println!("       [{}] {}: {}", if c.ok { "OK" } else { "FAIL" }, c.label, c.detail);
                 }

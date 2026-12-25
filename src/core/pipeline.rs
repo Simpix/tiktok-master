@@ -1,5 +1,5 @@
 use crate::core::encoder::{master_video, EncodeResult, EncodeSettings, ProgressEvent};
-use crate::core::probe::{detect_capabilities, probe_media, Capabilities, MediaInfo};
+use crate::core::probe::{detect_capabilities, is_safe_h264_profile, probe_media, Capabilities, MediaInfo};
 use crate::core::verifier::{verify_output, QaReport};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -26,6 +26,8 @@ pub fn is_video_file(path: &Path) -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    pub profile: String,     // autopilot | anime_max | fast_gpu | custom
+    pub auto_start: bool,
     pub engine: String,
     pub x264_preset: String,
     pub crf: i32,
@@ -47,6 +49,8 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            profile: "autopilot".into(),
+            auto_start: true,
             engine: "auto_smart".into(),
             x264_preset: "slow".into(),
             crf: 15,
@@ -63,6 +67,221 @@ impl Default for AppSettings {
             strip_metadata: false,
             output_dir: String::new(),
             suffix: "_tiktok".into(),
+        }
+    }
+}
+
+fn capitalize_ru(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        None => String::new(),
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+    }
+}
+
+fn join_ru_list(items: &[String]) -> String {
+    match items.len() {
+        0 => String::new(),
+        1 => items[0].clone(),
+        2 => format!("{} и {}", items[0], items[1]),
+        _ => {
+            let last = &items[items.len() - 1];
+            let head = items[..items.len() - 1].join(", ");
+            format!("{head} и {last}")
+        }
+    }
+}
+
+pub fn resolve_effective_settings(
+    settings: &AppSettings,
+    info: &MediaInfo,
+    caps: &Capabilities,
+) -> (EncodeSettings, String) {
+    match settings.profile.as_str() {
+        "anime_max" => {
+            let enc = EncodeSettings {
+                engine: "x264_master".into(),
+                x264_preset: "slow".into(),
+                crf: 14,
+                max_bitrate_mbps: 22,
+                resolution_policy: "1080p_fit".into(),
+                fps_policy: "keep".into(),
+                deband: true,
+                cas_enabled: true,
+                cas_strength: 0.20,
+                force_bt709: true,
+                audio_bitrate_kbps: 256,
+                loudnorm: true,
+                target_lufs: -14.0,
+                strip_metadata: settings.strip_metadata,
+            };
+            (
+                enc,
+                "Максимум чёткости для аниме: ровные тёмные сцены, лёгкая резкость и идеальная громкость".into(),
+            )
+        }
+        "fast_gpu" => {
+            let use_gpu = caps.nvenc_ok;
+            let enc = EncodeSettings {
+                engine: if use_gpu { "nvenc_rtx" } else { "x264_master" }.into(),
+                x264_preset: "medium".into(),
+                crf: 16,
+                max_bitrate_mbps: 20,
+                resolution_policy: "1080p_fit".into(),
+                fps_policy: "keep".into(),
+                deband: false,
+                cas_enabled: false,
+                cas_strength: 0.0,
+                force_bt709: true,
+                audio_bitrate_kbps: 256,
+                loudnorm: false,
+                target_lufs: -14.0,
+                strip_metadata: settings.strip_metadata,
+            };
+            let summary = if use_gpu {
+                "Быстрая обработка на видеокарте с высоким качеством"
+            } else {
+                "Быстрая обработка с высоким качеством"
+            };
+            (enc, summary.into())
+        }
+        "custom" => {
+            let enc = settings.to_encode_settings();
+            let summary = match enc.engine.as_str() {
+                "copy_only" => "Свои настройки: без пережатия видео",
+                "nvenc_rtx" => "Свои настройки: быстрое кодирование на видеокарте",
+                "x264_master" => "Свои настройки: ручной эталон x264",
+                _ => "Свои настройки обработки",
+            };
+            (enc, summary.into())
+        }
+        _ => {
+            // "autopilot" (default)
+            let short = info.width.min(info.height);
+            let v_clean = info.video_codec == "h264"
+                && is_safe_h264_profile(&info.video_profile)
+                && info.pix_fmt == "yuv420p"
+                && short <= 1080
+                && !info.is_hdr
+                && !info.is_vfr
+                && info.video_bitrate_mbps <= 23.0;
+            let a_clean = info.has_audio
+                && info.audio_codec == "aac"
+                && info.sample_rate == 48000
+                && info.channels == 2
+                && info.audio_bitrate_kbps >= 120.0;
+
+            if v_clean && a_clean && info.is_bt709 && info.faststart && info.clean_mp4_layout {
+                let enc = EncodeSettings {
+                    engine: "copy_only".into(),
+                    x264_preset: "slow".into(),
+                    crf: 15,
+                    max_bitrate_mbps: 20,
+                    resolution_policy: "keep".into(),
+                    fps_policy: "keep".into(),
+                    deband: false,
+                    cas_enabled: false,
+                    cas_strength: 0.0,
+                    force_bt709: false,
+                    audio_bitrate_kbps: 256,
+                    loudnorm: false,
+                    target_lufs: -14.0,
+                    strip_metadata: settings.strip_metadata,
+                };
+                return (
+                    enc,
+                    "Видео уже отличное — сохраним без пережатия, поправим только контейнер".into(),
+                );
+            }
+
+            if v_clean {
+                let enc = EncodeSettings {
+                    engine: "copy_only".into(),
+                    x264_preset: "slow".into(),
+                    crf: 15,
+                    max_bitrate_mbps: 20,
+                    resolution_policy: "keep".into(),
+                    fps_policy: "keep".into(),
+                    deband: false,
+                    cas_enabled: false,
+                    cas_strength: 0.0,
+                    force_bt709: false,
+                    audio_bitrate_kbps: 256,
+                    loudnorm: false,
+                    target_lufs: -14.0,
+                    strip_metadata: settings.strip_metadata,
+                };
+                let summary = if !a_clean {
+                    "Картинку не трогаем — улучшим только звук и ускорим загрузку"
+                } else {
+                    "Картинку не трогаем — аккуратно пересоберём файл для быстрой загрузки"
+                };
+                return (enc, summary.into());
+            }
+
+            let is_long = info.duration > 90.0;
+            let use_nvenc = is_long && caps.nvenc_ok;
+            let auto_deband = info.is_10bit || info.video_bitrate_mbps >= 18.0;
+
+            let enc = EncodeSettings {
+                engine: if use_nvenc { "nvenc_rtx" } else { "x264_master" }.into(),
+                x264_preset: if is_long { "medium" } else { "slow" }.into(),
+                crf: 15,
+                max_bitrate_mbps: 20,
+                resolution_policy: "1080p_fit".into(),
+                fps_policy: "keep".into(),
+                deband: auto_deband,
+                cas_enabled: false,
+                cas_strength: 0.0,
+                force_bt709: true,
+                audio_bitrate_kbps: 256,
+                loudnorm: false,
+                target_lufs: -14.0,
+                strip_metadata: settings.strip_metadata,
+            };
+
+            let mut parts: Vec<String> = Vec::new();
+            if short > 1080 {
+                let res_label = if short >= 2000 {
+                    "4K".to_string()
+                } else if short >= 1400 {
+                    "2K".to_string()
+                } else {
+                    format!("{}×{}", info.width, info.height)
+                };
+                parts.push(format!("уменьшим {res_label} → 1080p"));
+            }
+            if info.is_hdr {
+                parts.push("переведём HDR в сочный цвет".into());
+            } else if !info.is_bt709 && parts.len() < 3 {
+                parts.push("выровняем цвет".into());
+            }
+            if info.video_codec != "h264" && parts.len() < 3 {
+                parts.push("переведём в формат для TikTok".into());
+            }
+            if info.is_vfr && parts.len() < 3 {
+                parts.push("сделаем кадры ровными".into());
+            }
+            if auto_deband && parts.len() < 3 {
+                parts.push("сгладим тёмные сцены".into());
+            }
+            if !a_clean && parts.len() < 3 {
+                parts.push(if info.has_audio {
+                    "улучшим звук".into()
+                } else {
+                    "добавим тишину вместо отсутствующего звука".into()
+                });
+            }
+            if info.r_fps >= 58.0 && !info.is_vfr {
+                parts.push("сохраним 60 кадров/с".into());
+            }
+
+            let summary = if parts.is_empty() {
+                "Подберём оптимальное качество и ускорим загрузку".into()
+            } else {
+                capitalize_ru(&join_ru_list(&parts))
+            };
+            (enc, summary)
         }
     }
 }
@@ -143,6 +362,7 @@ pub struct JobResult {
     pub output_path: String,
     pub output_name: String,
     pub output_size: u64,
+    pub plan_summary: String,
     pub encoder: EncodeResult,
     pub qa: QaReport,
     pub elapsed_sec: f64,
@@ -169,11 +389,13 @@ pub fn process_single_file(
         return Err("Видеодорожка не найдена.".into());
     }
     let out_path = build_output_path(src, &settings.output_dir, &settings.suffix)?;
+    let (enc_settings, plan_summary) =
+        resolve_effective_settings(settings, &src_info, detect_capabilities());
     let enc = master_video(
         src,
         &out_path,
         &src_info,
-        &settings.to_encode_settings(),
+        &enc_settings,
         cancel,
         on_progress,
     )?;
@@ -221,6 +443,7 @@ pub fn process_single_file(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
         output_size: out_size,
+        plan_summary,
         encoder: enc,
         qa,
         elapsed_sec,
@@ -235,6 +458,7 @@ pub struct JobItem {
     pub filename: String,
     pub status: String, // queued | processing | done | error | cancelled
     pub stage: String,
+    pub plan_summary: String,
     pub percent: f64,
     pub fps: f64,
     pub speed: String,
@@ -316,6 +540,7 @@ impl JobManager {
     }
 
     pub fn update_settings(&self, patch: serde_json::Value) -> AppSettings {
+        let mut jobs_updated = false;
         let updated = {
             let mut st = self.inner.lock().unwrap();
             let mut cur = serde_json::to_value(&st.settings).unwrap_or_default();
@@ -329,6 +554,17 @@ impl JobManager {
             if let Ok(next) = serde_json::from_value::<AppSettings>(cur) {
                 st.settings = next;
                 save_settings(&st.settings);
+                let caps = detect_capabilities();
+                let cur_settings = st.settings.clone();
+                for j in st.jobs.values_mut() {
+                    if j.status == "queued" {
+                        if let Some(info) = &j.source_info {
+                            let (_, summary) = resolve_effective_settings(&cur_settings, info, caps);
+                            j.plan_summary = summary;
+                            jobs_updated = true;
+                        }
+                    }
+                }
             }
             st.settings.clone()
         };
@@ -336,6 +572,9 @@ impl JobManager {
             "type": "settings",
             "settings": updated,
         }));
+        if jobs_updated {
+            self.emit_jobs();
+        }
         updated
     }
 
@@ -343,6 +582,8 @@ impl JobManager {
         let mgr = self.clone();
         thread::spawn(move || {
             let mut changed = false;
+            let mut queued_any = false;
+            let caps = detect_capabilities();
             for raw in paths {
                 let p = PathBuf::from(&raw);
                 if !is_video_file(&p) {
@@ -353,9 +594,14 @@ impl JobManager {
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| raw.clone());
-                let (source_info, status, stage, error) = match probe_media(&p) {
-                    Ok(info) => (Some(info), "queued".into(), "В очереди".into(), None),
-                    Err(e) => (None, "error".into(), "Ошибка анализа".into(), Some(e)),
+                let cur_settings = mgr.inner.lock().unwrap().settings.clone();
+                let (source_info, status, stage, plan_summary, error) = match probe_media(&p) {
+                    Ok(info) => {
+                        let (_, summary) = resolve_effective_settings(&cur_settings, &info, caps);
+                        queued_any = true;
+                        (Some(info), "queued".into(), "В очереди".into(), summary, None)
+                    }
+                    Err(e) => (None, "error".into(), "Ошибка анализа".into(), String::new(), Some(e)),
                 };
                 let item = JobItem {
                     id: id.clone(),
@@ -366,6 +612,7 @@ impl JobManager {
                     filename,
                     status,
                     stage,
+                    plan_summary,
                     percent: 0.0,
                     fps: 0.0,
                     speed: String::new(),
@@ -383,6 +630,12 @@ impl JobManager {
             }
             if changed {
                 mgr.emit_jobs();
+            }
+            if queued_any {
+                let auto_start = mgr.inner.lock().unwrap().settings.auto_start;
+                if auto_start {
+                    mgr.start_queue();
+                }
             }
         });
     }
@@ -518,6 +771,7 @@ impl JobManager {
                             Ok(r) => {
                                 j.status = "done".into();
                                 j.stage = "Готово".into();
+                                j.plan_summary = r.plan_summary.clone();
                                 j.percent = 100.0;
                                 j.result = Some(r);
                                 j.error = None;

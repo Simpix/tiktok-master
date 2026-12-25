@@ -4,8 +4,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tiktok_master::core::encoder::decide_action;
-use tiktok_master::core::pipeline::{process_single_file, AppSettings};
-use tiktok_master::core::probe::{detect_capabilities, probe_media};
+use tiktok_master::core::pipeline::{process_single_file, resolve_effective_settings, AppSettings};
+use tiktok_master::core::probe::{detect_capabilities, probe_media, Capabilities, MediaInfo};
 
 fn temp_dir(name: &str) -> PathBuf {
     let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
@@ -65,6 +65,7 @@ fn test_auto_smart_zero_reencode() {
     make_video(&src, "1080x1920", 60, "0.8", "yuv420p", "libx264", "aac", "48000", true, true);
     let info = probe_media(&src).unwrap();
     let s = AppSettings {
+        profile: "autopilot".into(),
         engine: "auto_smart".into(),
         output_dir: td.to_string_lossy().into_owned(),
         ..Default::default()
@@ -76,6 +77,7 @@ fn test_auto_smart_zero_reencode() {
     let res = process_single_file(&src, &s, &cancel, &mut |_| {}).unwrap();
     assert!(res.qa.all_ok, "QA failed: {:?}", res.qa.checks);
     assert!(res.qa.checks[2].detail.contains("100% бит-в-бит"));
+    assert!(res.plan_summary.contains("без пережатия"));
     let _ = std::fs::remove_dir_all(&td);
 }
 
@@ -85,6 +87,7 @@ fn test_x264_anime_master_4k_10bit() {
     let src = td.join("anime.mov");
     make_video(&src, "2160x3840", 60, "0.5", "yuv420p10le", "libx265", "pcm_s16le", "44100", false, false);
     let s = AppSettings {
+        profile: "custom".into(),
         engine: "x264_master".into(),
         x264_preset: "medium".into(),
         crf: 15,
@@ -120,6 +123,7 @@ fn test_nvenc_rtx_master() {
     let src = td.join("raw.mp4");
     make_video(&src, "1080x1920", 60, "0.6", "yuv420p", "libx264", "aac", "48000", false, true);
     let s = AppSettings {
+        profile: "custom".into(),
         engine: "nvenc_rtx".into(),
         crf: 16,
         max_bitrate_mbps: 20,
@@ -132,4 +136,107 @@ fn test_nvenc_rtx_master() {
     assert!(res.qa.all_ok, "QA failed: {:?}", res.qa.checks);
     assert!(res.encoder.encoder_used.contains("NVENC"));
     let _ = std::fs::remove_dir_all(&td);
+}
+
+#[test]
+fn test_resolve_effective_settings_profiles() {
+    let caps_gpu = Capabilities {
+        ffmpeg_ok: true,
+        nvenc_ok: true,
+        nvenc_bref_ok: true,
+        gpu_name: "Test RTX".into(),
+        filters: vec![],
+    };
+    let caps_cpu = Capabilities {
+        nvenc_ok: false,
+        nvenc_bref_ok: false,
+        ..caps_gpu.clone()
+    };
+
+    // 1. Autopilot clean 1080p SDR -> copy_only
+    let clean = MediaInfo {
+        has_video: true,
+        has_audio: true,
+        video_codec: "h264".into(),
+        video_profile: "High".into(),
+        pix_fmt: "yuv420p".into(),
+        width: 1080,
+        height: 1920,
+        r_fps: 60.0,
+        video_bitrate_mbps: 12.0,
+        is_bt709: true,
+        audio_codec: "aac".into(),
+        sample_rate: 48000,
+        channels: 2,
+        audio_bitrate_kbps: 192.0,
+        faststart: true,
+        clean_mp4_layout: true,
+        duration: 15.0,
+        ..Default::default()
+    };
+    let auto = AppSettings::default();
+    assert_eq!(auto.profile, "autopilot");
+    assert!(auto.auto_start);
+    let (enc, sum) = resolve_effective_settings(&auto, &clean, &caps_gpu);
+    assert_eq!(enc.engine, "copy_only");
+    assert!(sum.contains("без пережатия"), "unexpected summary: {sum}");
+
+    // 2. Autopilot 4K 10-bit HDR 60fps short clip -> x264_master + auto deband
+    let hdr_4k = MediaInfo {
+        video_codec: "hevc".into(),
+        pix_fmt: "yuv420p10le".into(),
+        is_10bit: true,
+        width: 2160,
+        height: 3840,
+        r_fps: 60.0,
+        is_hdr: true,
+        is_bt709: false,
+        duration: 20.0,
+        ..clean.clone()
+    };
+    let (enc, sum) = resolve_effective_settings(&auto, &hdr_4k, &caps_gpu);
+    assert_eq!(enc.engine, "x264_master");
+    assert_eq!(enc.x264_preset, "slow");
+    assert!(enc.deband);
+    assert!(enc.force_bt709);
+    assert!(sum.contains("4K → 1080p"), "unexpected summary: {sum}");
+    assert!(sum.contains("HDR"), "unexpected summary: {sum}");
+    assert!(sum.contains("60 кадров/с"), "unexpected summary: {sum}");
+
+    // 3. Autopilot long (>90s) clip -> nvenc_rtx when available
+    let long_clip = MediaInfo {
+        duration: 120.0,
+        ..hdr_4k.clone()
+    };
+    let (enc, _) = resolve_effective_settings(&auto, &long_clip, &caps_gpu);
+    assert_eq!(enc.engine, "nvenc_rtx");
+
+    // 4. Anime max preset
+    let anime = AppSettings {
+        profile: "anime_max".into(),
+        ..Default::default()
+    };
+    let (enc, sum) = resolve_effective_settings(&anime, &clean, &caps_gpu);
+    assert_eq!(enc.engine, "x264_master");
+    assert_eq!(enc.crf, 14);
+    assert_eq!(enc.max_bitrate_mbps, 22);
+    assert!(enc.deband && enc.cas_enabled && enc.loudnorm);
+    assert!(sum.contains("аниме"), "unexpected summary: {sum}");
+
+    // 5. Fast GPU preset with and without NVENC
+    let fast = AppSettings {
+        profile: "fast_gpu".into(),
+        ..Default::default()
+    };
+    let (enc_gpu, _) = resolve_effective_settings(&fast, &clean, &caps_gpu);
+    assert_eq!(enc_gpu.engine, "nvenc_rtx");
+    let (enc_cpu, _) = resolve_effective_settings(&fast, &clean, &caps_cpu);
+    assert_eq!(enc_cpu.engine, "x264_master");
+    assert_eq!(enc_cpu.x264_preset, "medium");
+
+    // 6. Verify v2.0 JSON migration via #[serde(default)]
+    let legacy: AppSettings = serde_json::from_str(r#"{"engine":"x264_master","crf":16}"#).unwrap();
+    assert_eq!(legacy.profile, "autopilot");
+    assert!(legacy.auto_start);
+    assert_eq!(legacy.crf, 16);
 }

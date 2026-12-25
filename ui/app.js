@@ -2,21 +2,37 @@
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
 
-  const MODE_CAPTIONS = {
-    auto_smart: "Видео не перекодируется, если уже соответствует эталону 1080p H.264 + BT.709.",
-    x264_master: "Аниме-эталон: libx264 High@L4.2, aq-mode 3, deblock -1,-1, чёткий лайнарт.",
-    nvenc_rtx: "Аппаратный RTX NVENC p7 HQ: 2-pass fullres, spatial/temporal AQ, максимальная скорость.",
-    copy_only: "Только копирование видеопотока (0% потерь). При необходимости правится звук и faststart.",
+  const PROFILE_CAPTIONS = {
+    autopilot: "Ничего настраивать не нужно: программа сама поймёт ваш файл и сделает максимум качества для TikTok.",
+    anime_max: "Максимальная чёткость линий, ровные тёмные сцены без квадратов и идеальная громкость.",
+    fast_gpu: "Мгновенная обработка на видеокарте — когда нужно выложить ролик прямо сейчас.",
+    custom: "Включены ваши ручные параметры из раздела «Для профи».",
   };
 
-  const MODE_ORDER = ["auto_smart", "x264_master", "nvenc_rtx", "copy_only"];
+  const PROFILE_ORDER = ["autopilot", "anime_max", "fast_gpu"];
+
+  const AUTOPILOT_DEFAULTS = {
+    profile: "autopilot",
+    engine: "auto_smart",
+    x264_preset: "slow",
+    crf: 15,
+    max_bitrate_mbps: 20,
+    resolution_policy: "1080p_fit",
+    fps_policy: "keep",
+    deband: false,
+    cas_enabled: false,
+    cas_strength: 0.25,
+    force_bt709: true,
+    audio_bitrate_kbps: 256,
+    loudnorm: false,
+    strip_metadata: false,
+  };
 
   let state = {
     settings: {},
     jobs: [],
     caps: {},
     openQa: new Set(),
-    seenDone: new Set(),
     lastAnimatedCount: 0,
   };
 
@@ -41,20 +57,33 @@
     return `${v.toFixed(v >= 100 ? 0 : 1)} ${u[i]}`;
   }
 
-  function updateSegThumb(engine) {
-    const idx = Math.max(0, MODE_ORDER.indexOf(engine));
+  function updateSegThumb(profile) {
+    const seg = $("#profile-segmented");
+    const isCustom = profile === "custom";
+    const idx = Math.max(0, PROFILE_ORDER.indexOf(isCustom ? "autopilot" : profile));
     const thumb = $("#seg-thumb");
+    if (seg) seg.classList.toggle("is-custom", isCustom);
     if (thumb) thumb.style.transform = `translateX(${idx * 100}%)`;
-    $$("#engine-segmented .seg-btn").forEach((btn) => {
-      const active = btn.dataset.engine === engine;
+    $$("#profile-segmented .seg-btn").forEach((btn) => {
+      const active = !isCustom && btn.dataset.profile === profile;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", String(active));
     });
+    const badge = $("#custom-badge");
+    if (badge) badge.hidden = !isCustom;
+    const resetBtn = $("#reset-autopilot-btn");
+    if (resetBtn) resetBtn.hidden = profile === "autopilot";
+    const hint = $("#drawer-mode-hint");
+    if (hint) {
+      hint.textContent = isCustom
+        ? "Сейчас активны ваши ручные настройки."
+        : "Любое изменение здесь переключит программу в режим «Свои».";
+    }
     const cap = $("#mode-caption");
     if (cap) {
       cap.style.opacity = "0";
       setTimeout(() => {
-        cap.textContent = MODE_CAPTIONS[engine] || "";
+        cap.textContent = PROFILE_CAPTIONS[profile] || PROFILE_CAPTIONS.autopilot;
         cap.style.opacity = "1";
       }, 90);
     }
@@ -62,7 +91,10 @@
 
   function applySettings(s) {
     state.settings = s || {};
-    updateSegThumb(s.engine || "auto_smart");
+    const profile = s.profile || "autopilot";
+    updateSegThumb(profile);
+    $("#opt-autostart").checked = s.auto_start !== false;
+    $("#engine-select").value = s.engine || "auto_smart";
     $("#crf-slider").value = s.crf ?? 15;
     $("#crf-val").textContent = String(s.crf ?? 15);
     $("#bitrate-slider").value = s.max_bitrate_mbps ?? 20;
@@ -89,17 +121,18 @@
     send("update_settings", patch);
   }
 
+  function patchProSettings(patch) {
+    send("update_settings", { ...patch, profile: "custom" });
+  }
+
   function jobBadgeHtml(j) {
-    if (j.status === "queued" && j.source_info) {
-      const r = j.source_info.recommendation;
-      if (r === "stream_copy") return `<span class="status-pill pill-ok">Без потерь</span>`;
-      if (r === "remux_audio") return `<span class="status-pill pill-info">Правка звука</span>`;
-      return `<span class="status-pill pill-warn">Мастеринг</span>`;
+    if (j.status === "queued") {
+      return `<span class="status-pill pill-neutral">В очереди</span>`;
     }
     if (j.status === "processing") return `<span class="status-pill pill-info">В работе</span>`;
     if (j.status === "done" && j.result?.qa) {
       const ok = j.result.qa.all_ok;
-      return `<span class="status-pill ${ok ? "pill-ok" : "pill-warn"}">${j.result.qa.passed}/${j.result.qa.total} QA</span>`;
+      return `<span class="status-pill ${ok ? "pill-ok" : "pill-warn"}">${ok ? "Готово для TikTok" : `${j.result.qa.passed}/${j.result.qa.total} проверок`}</span>`;
     }
     if (j.status === "cancelled") return `<span class="status-pill pill-neutral">Отменено</span>`;
     if (j.status === "error") return `<span class="status-pill pill-err">Ошибка</span>`;
@@ -109,17 +142,35 @@
   function renderJobCard(j, idx) {
     const info = j.source_info;
     const res = j.result;
-    const metaParts = [];
-    if (info) {
-      metaParts.push(`${info.width}×${info.height}`);
-      if (info.r_fps) metaParts.push(`${Number(info.r_fps).toFixed(info.r_fps % 1 ? 1 : 0)} fps`);
-      metaParts.push(`${info.video_codec.toUpperCase()}${info.is_10bit ? " 10-bit" : ""}`);
-      metaParts.push(`${info.video_bitrate_mbps} Мбит/с`);
-      if (info.is_hdr) metaParts.push("HDR");
-      else if (info.is_bt709) metaParts.push("BT.709");
-      metaParts.push(fmtBytes(info.file_size));
+    const outInfo = res?.qa?.output_info || info;
+    const compactStats = [];
+    if (outInfo && outInfo.width && outInfo.height) {
+      const short = Math.min(outInfo.width, outInfo.height);
+      compactStats.push(short === 1080 ? "1080p" : `${outInfo.width}×${outInfo.height}`);
+      if (outInfo.r_fps) {
+        compactStats.push(`${Number(outInfo.r_fps).toFixed(outInfo.r_fps % 1 ? 1 : 0)} fps`);
+      }
+    }
+    if (res) {
+      compactStats.push(fmtBytes(res.output_size));
+      compactStats.push(`${res.elapsed_sec} с`);
+    } else if (info) {
+      compactStats.push(fmtBytes(info.file_size));
     }
 
+    const techLineParts = [];
+    if (info) {
+      techLineParts.push(`Исходник: ${info.width}×${info.height}`);
+      techLineParts.push(`${info.video_codec.toUpperCase()}${info.is_10bit ? " 10-bit" : ""}`);
+      techLineParts.push(`${info.video_bitrate_mbps} Мбит/с`);
+      if (info.is_hdr) techLineParts.push("HDR");
+      else if (info.is_bt709) techLineParts.push("BT.709");
+    }
+    if (res?.encoder?.encoder_used) {
+      techLineParts.push(`Движок: ${res.encoder.encoder_used}`);
+    }
+
+    const planSummary = j.plan_summary || res?.plan_summary || "";
     const isOpen = state.openQa.has(j.id);
     const showCheck = j.status === "done" && res?.qa?.all_ok;
 
@@ -128,8 +179,8 @@
       actions = `<button type="button" class="btn-outline btn-sm" data-cancel="${j.id}">Стоп</button>`;
     } else if (j.status === "done" && res) {
       actions = `
-        <button type="button" class="btn-outline btn-sm" data-toggle-qa="${j.id}">${isOpen ? "Скрыть QA" : "Отчёт QA"}</button>
-        <button type="button" class="btn-outline btn-sm" data-reveal="${esc(res.output_path)}">Открыть</button>
+        <button type="button" class="btn-outline btn-sm" data-reveal="${esc(res.output_path)}">Показать файл</button>
+        <button type="button" class="btn-ghost btn-sm" data-toggle-qa="${j.id}">${isOpen ? "Скрыть" : "Детали"}</button>
         <button type="button" class="btn-ghost btn-sm" data-del="${j.id}" aria-label="Удалить">×</button>`;
     } else {
       actions = `<button type="button" class="btn-ghost btn-sm" data-del="${j.id}" aria-label="Удалить">×</button>`;
@@ -141,8 +192,6 @@
     const fps = j.fps > 0 ? ` · ${j.fps} fps` : "";
     const rightMeta = j.status === "processing"
       ? `${(j.percent || 0).toFixed(0)}%${fps}${spd}${eta}`
-      : j.status === "done" && res
-      ? `${fmtBytes(res.output_size)} · ${res.elapsed_sec} с · ${res.encoder.encoder_used}`
       : "";
 
     const qaRows = res?.qa?.checks
@@ -160,31 +209,34 @@
         <div class="job-top">
           <div class="job-info">
             <div class="job-name" title="${esc(j.path)}">${esc(j.filename)}</div>
-            <div class="job-meta-row">${metaParts.map(esc).join('<span class="meta-sep">·</span>')}</div>
+            ${planSummary ? `<div class="job-summary">${esc(planSummary)}</div>` : ""}
+            ${compactStats.length ? `<div class="job-meta-row">${compactStats.map(esc).join('<span class="meta-sep">·</span>')}</div>` : ""}
           </div>
           <div class="job-right">
-            ${showCheck ? `<span class="check-icon" aria-label="QA пройден"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg></span>` : ""}
+            ${showCheck ? `<span class="check-icon" aria-label="Проверено"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg></span>` : ""}
             ${jobBadgeHtml(j)}
             ${actions}
           </div>
         </div>
 
-        ${j.status === "processing" || j.status === "done" ? `
-          <div class="prog-track ${j.status === "processing" ? "active" : ""}">
+        ${j.status === "processing" ? `
+          <div class="prog-track active">
             <div class="prog-fill" style="transform:scaleX(${frac.toFixed(4)})"></div>
+          </div>
+          <div class="job-foot">
+            <span class="job-stage">${esc(j.stage || "")}</span>
+            <span class="job-right-meta">${esc(rightMeta)}</span>
           </div>` : ""}
 
-        <div class="job-foot">
-          <span class="job-stage">${esc(j.stage || "")}</span>
-          <span class="job-right-meta">${esc(rightMeta)}</span>
-        </div>
-
-        ${j.error ? `<p class="job-err">${esc(j.error)}</p>` : ""}
+        ${j.status === "error" && j.error ? `<p class="job-err">${esc(j.error)}</p>` : ""}
 
         ${res?.qa ? `
           <div class="qa-drawer ${isOpen ? "open" : ""}" data-qa-drawer="${j.id}">
             <div class="qa-drawer-inner">
-              <div class="qa-list">${qaRows}</div>
+              <div class="qa-list">
+                ${techLineParts.length ? `<div class="qa-tech-line">${esc(techLineParts.join(" · "))}</div>` : ""}
+                ${qaRows}
+              </div>
             </div>
           </div>` : ""}
       </article>`;
@@ -199,7 +251,10 @@
 
     const queuedCount = state.jobs.filter((j) => j.status === "queued").length;
     const busy = state.jobs.some((j) => j.status === "processing");
-    $("#start-btn").disabled = queuedCount === 0 || busy;
+    const autoStart = state.settings.auto_start !== false;
+    const startBtn = $("#start-btn");
+    startBtn.hidden = queuedCount === 0 || (autoStart && busy);
+    startBtn.disabled = queuedCount === 0 || busy;
     $("#start-label").textContent = busy
       ? "Обработка…"
       : queuedCount > 1
@@ -248,7 +303,7 @@
     switch (evt.type) {
       case "init": {
         state.caps = evt.capabilities || {};
-        $("#version-tag").textContent = `v${evt.version || "2.0"}`;
+        $("#version-tag").textContent = `v${evt.version || "2.1"}`;
         const gpu = state.caps.gpu_name || "CPU";
         const nv = state.caps.nvenc_ok ? " · NVENC" : "";
         $("#gpu-label").textContent = `${gpu}${nv}`;
@@ -277,34 +332,45 @@
       setDrawerOpen(!isOpen);
     });
 
-    $$("#engine-segmented .seg-btn").forEach((btn) => {
+    $$("#profile-segmented .seg-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        updateSegThumb(btn.dataset.engine);
-        patchSettings({ engine: btn.dataset.engine });
+        const profile = btn.dataset.profile;
+        updateSegThumb(profile);
+        patchSettings({ profile });
       });
     });
 
+    $("#opt-autostart").addEventListener("change", (e) => {
+      patchSettings({ auto_start: e.target.checked });
+    });
+
+    $("#reset-autopilot-btn").addEventListener("click", () => {
+      updateSegThumb("autopilot");
+      patchSettings(AUTOPILOT_DEFAULTS);
+    });
+
+    $("#engine-select").addEventListener("change", (e) => patchProSettings({ engine: e.target.value }));
     $("#crf-slider").addEventListener("input", (e) => { $("#crf-val").textContent = e.target.value; });
-    $("#crf-slider").addEventListener("change", (e) => patchSettings({ crf: Number(e.target.value) }));
+    $("#crf-slider").addEventListener("change", (e) => patchProSettings({ crf: Number(e.target.value) }));
 
     $("#bitrate-slider").addEventListener("input", (e) => { $("#bitrate-val").textContent = `${e.target.value} Мбит/с`; });
-    $("#bitrate-slider").addEventListener("change", (e) => patchSettings({ max_bitrate_mbps: Number(e.target.value) }));
+    $("#bitrate-slider").addEventListener("change", (e) => patchProSettings({ max_bitrate_mbps: Number(e.target.value) }));
 
-    $("#preset-select").addEventListener("change", (e) => patchSettings({ x264_preset: e.target.value }));
-    $("#audio-select").addEventListener("change", (e) => patchSettings({ audio_bitrate_kbps: Number(e.target.value) }));
-    $("#res-select").addEventListener("change", (e) => patchSettings({ resolution_policy: e.target.value }));
-    $("#fps-select").addEventListener("change", (e) => patchSettings({ fps_policy: e.target.value }));
+    $("#preset-select").addEventListener("change", (e) => patchProSettings({ x264_preset: e.target.value }));
+    $("#audio-select").addEventListener("change", (e) => patchProSettings({ audio_bitrate_kbps: Number(e.target.value) }));
+    $("#res-select").addEventListener("change", (e) => patchProSettings({ resolution_policy: e.target.value }));
+    $("#fps-select").addEventListener("change", (e) => patchProSettings({ fps_policy: e.target.value }));
 
-    $("#opt-bt709").addEventListener("change", (e) => patchSettings({ force_bt709: e.target.checked }));
-    $("#opt-deband").addEventListener("change", (e) => patchSettings({ deband: e.target.checked }));
+    $("#opt-bt709").addEventListener("change", (e) => patchProSettings({ force_bt709: e.target.checked }));
+    $("#opt-deband").addEventListener("change", (e) => patchProSettings({ deband: e.target.checked }));
     $("#opt-cas").addEventListener("change", (e) => {
       $("#cas-sub").hidden = !e.target.checked;
-      patchSettings({ cas_enabled: e.target.checked });
+      patchProSettings({ cas_enabled: e.target.checked });
     });
     $("#cas-slider").addEventListener("input", (e) => { $("#cas-val").textContent = Number(e.target.value).toFixed(2); });
-    $("#cas-slider").addEventListener("change", (e) => patchSettings({ cas_strength: Number(e.target.value) }));
-    $("#opt-loudnorm").addEventListener("change", (e) => patchSettings({ loudnorm: e.target.checked }));
-    $("#opt-strip").addEventListener("change", (e) => patchSettings({ strip_metadata: e.target.checked }));
+    $("#cas-slider").addEventListener("change", (e) => patchProSettings({ cas_strength: Number(e.target.value) }));
+    $("#opt-loudnorm").addEventListener("change", (e) => patchProSettings({ loudnorm: e.target.checked }));
+    $("#opt-strip").addEventListener("change", (e) => patchProSettings({ strip_metadata: e.target.checked }));
 
     $("#pick-folder-btn").addEventListener("click", () => send("pick_folder"));
     $("#reset-folder-btn").addEventListener("click", () => patchSettings({ output_dir: "" }));
@@ -327,11 +393,11 @@
         if (state.openQa.has(id)) {
           state.openQa.delete(id);
           drawer?.classList.remove("open");
-          qaBtn.textContent = "Отчёт QA";
+          qaBtn.textContent = "Детали";
         } else {
           state.openQa.add(id);
           drawer?.classList.add("open");
-          qaBtn.textContent = "Скрыть QA";
+          qaBtn.textContent = "Скрыть";
         }
         return;
       }
