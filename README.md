@@ -1,6 +1,6 @@
 <div align="center">
   <a href="https://github.com/Simpix/tiktok-master/releases/latest">
-    <img src="docs/media/hero-banner.png" alt="TikTokMaster v2.1.0 — локальная студия подготовки видео для TikTok" width="100%" />
+    <img src="docs/media/cover.png" alt="TikTokMaster v2.1.0 — сравнение качества на популярных аниме-персонажах: слева пиксели и мыло, справа чёткий BT.709" width="100%" />
   </a>
 
   <br />
@@ -21,8 +21,6 @@
   <p>
     <a href="https://github.com/Simpix/tiktok-master/releases/latest"><strong>Скачать TikTokMaster v2.1.0 (.exe)</strong></a>
     &nbsp;·&nbsp;
-    <a href="#до-и-после-качество-картинки">До и после</a>
-    &nbsp;·&nbsp;
     <a href="#автопилот-в-действии">Демо</a>
     &nbsp;·&nbsp;
     <a href="#быстрый-старт">Быстрый старт</a>
@@ -30,16 +28,6 @@
     <a href="#cli">CLI</a>
   </p>
 </div>
-
----
-
-## До и после: качество картинки
-
-Слева — типичная пережатая загрузка с пикселизацией, мылом и тусклыми цветами. Справа — чистый результат **TikTokMaster** (`1080p`, явный `BT.709`, чёткие линии без ступенек в тёмных сценах).
-
-<p align="center">
-  <img src="docs/media/compare-quality.png" alt="Сравнение качества аниме: слева пиксели, мыло и тусклый цвет при обычной загрузке, справа чёткое изображение TikTokMaster" width="100%" />
-</p>
 
 ---
 
