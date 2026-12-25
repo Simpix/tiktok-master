@@ -1,0 +1,6 @@
+/target/
+*.exe
+*.pdb
+settings.json
+Thumbs.db
+.DS_Store

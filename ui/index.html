@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TikTokMaster</title>
+  <style>/*__INLINE_CSS__*/</style>
+</head>
+<body>
+  <div class="ambient-dot-layer" aria-hidden="true"></div>
+
+  <div class="shell">
+    <!-- Minimalist top bar -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="4" />
+            <path d="M10.2 9.4l4.6 2.6-4.6 2.6V9.4z" />
+          </svg>
+        </span>
+        <span class="brand-name">TikTokMaster</span>
+        <span class="version-tag" id="version-tag">v2.0</span>
+      </div>
+
+      <div class="topbar-meta">
+        <span class="status-pill pill-neutral" id="gpu-pill">
+          <span class="status-dot"></span>
+          <span id="gpu-label">Инициализация…</span>
+        </span>
+        <button type="button" class="icon-text-btn" id="open-settings-btn" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 7h10M18 7h2M4 17h4M12 17h8M4 12h16" />
+            <circle cx="16" cy="7" r="2" />
+            <circle cx="10" cy="17" r="2" />
+          </svg>
+          <span>Тонкая настройка</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Collapsible Progressive Disclosure Settings Drawer -->
+    <section class="drawer-wrap" id="settings-drawer" aria-hidden="true">
+      <div class="drawer-inner">
+        <div class="drawer-card">
+          <div class="drawer-grid">
+            <div class="field-group">
+              <div class="field-head">
+                <label for="crf-slider">Качество (CRF / CQ)</label>
+                <span class="mono-val" id="crf-val">15</span>
+              </div>
+              <input type="range" id="crf-slider" min="12" max="22" step="1" value="15" />
+              <div class="field-hint"><span>12 · Макс.</span><span>15 · Эталон</span><span>22 · Лёгкий</span></div>
+            </div>
+
+            <div class="field-group">
+              <div class="field-head">
+                <label for="bitrate-slider">Потолок битрейта</label>
+                <span class="mono-val" id="bitrate-val">20 Мбит/с</span>
+              </div>
+              <input type="range" id="bitrate-slider" min="8" max="35" step="1" value="20" />
+              <div class="field-hint"><span>8</span><span>20 · Оптимум</span><span>35</span></div>
+            </div>
+
+            <div class="field-group">
+              <label for="preset-select">Пресет x264</label>
+              <select id="preset-select" class="mono-select">
+                <option value="medium">Medium — быстрее</option>
+                <option value="slow">Slow — эталон</option>
+                <option value="slower">Slower — максимум</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="audio-select">Битрейт AAC</label>
+              <select id="audio-select" class="mono-select">
+                <option value="192">192 kbps</option>
+                <option value="256">256 kbps</option>
+                <option value="320">320 kbps</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="res-select">Разрешение</label>
+              <select id="res-select" class="mono-select">
+                <option value="1080p_fit">1080p без апскейла</option>
+                <option value="keep">Оставить исходное</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="fps-select">Частота кадров</label>
+              <select id="fps-select" class="mono-select">
+                <option value="keep">Сохранить FPS</option>
+                <option value="cap60">Не выше 60 FPS</option>
+                <option value="cfr60">Ровно 60 CFR</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="drawer-divider"></div>
+
+          <div class="switches-grid">
+            <label class="switch-item">
+              <span>
+                <strong>BT.709 / HDR в SDR</strong>
+                <small>Точные теги цвета и Hable-тонмаппинг</small>
+              </span>
+              <input type="checkbox" id="opt-bt709" />
+              <span class="switch-track"></span>
+            </label>
+
+            <label class="switch-item">
+              <span>
+                <strong>Deband</strong>
+                <small>Убирает ступеньки в тёмных градиентах</small>
+              </span>
+              <input type="checkbox" id="opt-deband" />
+              <span class="switch-track"></span>
+            </label>
+
+            <label class="switch-item">
+              <span>
+                <strong>CAS-резкость</strong>
+                <small>Чёткий лайнарт без ореолов</small>
+              </span>
+              <input type="checkbox" id="opt-cas" />
+              <span class="switch-track"></span>
+            </label>
+
+            <label class="switch-item">
+              <span>
+                <strong>Loudnorm -14 LUFS</strong>
+                <small>2-проходная нормализация громкости</small>
+              </span>
+              <input type="checkbox" id="opt-loudnorm" />
+              <span class="switch-track"></span>
+            </label>
+
+            <label class="switch-item">
+              <span>
+                <strong>Очистить метаданные</strong>
+                <small>Удалить лишние теги исходника</small>
+              </span>
+              <input type="checkbox" id="opt-strip" />
+              <span class="switch-track"></span>
+            </label>
+
+            <div class="cas-control" id="cas-sub" hidden>
+              <div class="field-head">
+                <label for="cas-slider">Сила CAS</label>
+                <span class="mono-val" id="cas-val">0.25</span>
+              </div>
+              <input type="range" id="cas-slider" min="0.05" max="0.60" step="0.05" value="0.25" />
+            </div>
+          </div>
+
+          <div class="drawer-divider"></div>
+
+          <div class="folder-row">
+            <div class="folder-info">
+              <span class="folder-label">Папка сохранения</span>
+              <span class="folder-path" id="output-dir-label">Рядом с исходником</span>
+            </div>
+            <div class="folder-actions">
+              <button type="button" class="btn-outline btn-sm" id="reset-folder-btn" hidden>Сбросить</button>
+              <button type="button" class="btn-outline btn-sm" id="pick-folder-btn">Выбрать папку</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main single-column focused workspace -->
+    <main class="workspace" id="workspace">
+      <!-- Hero / Compact Drop Canvas -->
+      <section class="drop-canvas" id="dropzone" tabindex="0" role="button" aria-label="Добавить видеофайлы">
+        <svg class="drop-border-svg" aria-hidden="true" preserveAspectRatio="none">
+          <rect x="0.75" y="0.75" width="calc(100% - 1.5px)" height="calc(100% - 1.5px)" rx="12" ry="12" />
+        </svg>
+
+        <div class="drop-content">
+          <div class="drop-icon" aria-hidden="true">
+            <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 19V7" />
+              <path d="M9.5 11.5L14 7l4.5 4.5" />
+              <path d="M5 20v1.5A2.5 2.5 0 007.5 24h13a2.5 2.5 0 002.5-2.5V20" />
+            </svg>
+          </div>
+          <div class="drop-copy">
+            <h1>Перетащите видео сюда</h1>
+            <p>MP4, MOV, M4V, MKV, WEBM, AVI. Локально, без потери качества и без ограничений.</p>
+          </div>
+          <div class="drop-cta">
+            <button type="button" class="btn-solid" id="pick-files-btn">Выбрать файлы</button>
+            <span class="shortcut-hint"><kbd>Ctrl</kbd><kbd>O</kbd></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sliding Segmented Mode Bar -->
+      <section class="mode-section">
+        <div class="segmented" id="engine-segmented" role="tablist" aria-label="Режим обработки">
+          <div class="seg-thumb" id="seg-thumb" aria-hidden="true"></div>
+          <button type="button" class="seg-btn active" data-engine="auto_smart" role="tab">Авто</button>
+          <button type="button" class="seg-btn" data-engine="x264_master" role="tab">Эталон x264</button>
+          <button type="button" class="seg-btn" data-engine="nvenc_rtx" role="tab">NVENC Быстро</button>
+          <button type="button" class="seg-btn" data-engine="copy_only" role="tab">Без потерь</button>
+        </div>
+        <p class="mode-caption" id="mode-caption">Видео не перекодируется, если уже соответствует эталону 1080p H.264 + BT.709.</p>
+      </section>
+
+      <!-- Queue Section -->
+      <section class="queue-section" id="queue-section" hidden>
+        <div class="queue-header">
+          <div class="queue-title-row">
+            <h2>Файлы</h2>
+            <span class="count-pill" id="queue-count">0</span>
+          </div>
+          <div class="queue-actions">
+            <button type="button" class="btn-ghost" id="clear-btn">Очистить готовые</button>
+            <button type="button" class="btn-solid" id="start-btn" disabled>
+              <span id="start-label">Обработать</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="queue-list" id="queue-list"></div>
+      </section>
+
+      <!-- Quiet footer guidance -->
+      <footer class="footer-note">
+        <span>Отправляйте файл без мессенджеров (только ПК или AirDrop)</span>
+        <span class="sep">·</span>
+        <span>Загружайте в TikTok Studio без обрезки и фильтров</span>
+        <span class="sep">·</span>
+        <span><kbd>Enter</kbd> запуск · <kbd>Esc</kbd> закрыть меню</span>
+      </footer>
+    </main>
+  </div>
+
+  <script>/*__INLINE_JS__*/</script>
+</body>
+</html>
